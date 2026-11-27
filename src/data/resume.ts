@@ -10,7 +10,6 @@ export const profile = {
   name: "Cyril Szekiel Costes",
   role: "Computer Science Student · Software Developer",
   location: "Montreal, Quebec",
-  email: "cyrilszekiel@gmail.com",
   github: "https://github.com/zairil10",
   linkedin: "https://www.linkedin.com/in/cyril-costes/",
   about: [
