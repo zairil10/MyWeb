@@ -207,67 +207,72 @@ function Hero() {
       )}
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-x-0 top-0 z-10 h-3/5 bg-gradient-to-b from-ink via-ink/60 to-transparent"
+        className="pointer-events-none absolute inset-x-0 top-0 z-10 h-24 bg-gradient-to-b from-ink/80 to-transparent"
       />
 
-      <div className="pointer-events-none relative z-10 mx-auto max-w-6xl px-4 pt-24 sm:px-6 sm:pt-32">
-        <span className="inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-3 py-1 text-xs text-emerald-300 sm:px-4 sm:py-1.5 sm:text-sm">
-          <span className="relative flex h-2 w-2">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-            <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
-          </span>
-          Open to 2027 internships
-        </span>
-        <h1 className="mt-4 max-w-3xl font-display text-4xl leading-[1.05] font-bold tracking-tight text-white sm:mt-6 sm:text-6xl">
-          Hi, I'm <span className="text-gradient">Cyril</span>.
-          <br />
-          <span className="text-2xl text-zinc-200 sm:text-4xl">I build software that sees, moves &amp; computes.</span>
-        </h1>
-        <p className="mt-4 hidden max-w-xl text-lg leading-relaxed text-zinc-400 sm:block">
-          Computer Science student at Concordia University in {profile.location}, working across backends, computer
-          vision, ROS2 robotics and hybrid quantum algorithms.
-        </p>
-        <div className="mt-4 hidden flex-wrap gap-2 sm:flex">
-          {focus.map((f) => (
-            <span key={f} className="rounded-md border border-white/10 bg-ink/60 px-3 py-1 text-sm text-zinc-300">
-              {f}
+      <div className="pointer-events-none relative z-10 mx-auto max-w-6xl px-4 pt-20 sm:px-6 sm:pt-24">
+        <div className="w-fit max-w-xl rounded-2xl border border-white/10 bg-ink/80 p-5 shadow-2xl backdrop-blur-md sm:p-7">
+          <span className="inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-3 py-1 text-xs text-emerald-300 sm:px-4 sm:py-1.5 sm:text-sm">
+            <span className="relative flex h-2 w-2">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
             </span>
-          ))}
-        </div>
-        <div className="pointer-events-auto mt-6 flex flex-wrap gap-3 sm:mt-8">
-          <a
-            href="#projects"
-            className="group inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-violet-500 to-cyan-400 px-5 py-2.5 font-semibold text-white shadow-lg shadow-violet-500/30 transition hover:shadow-violet-500/50 sm:px-7 sm:py-3"
-          >
-            View my work
-            <span className="transition group-hover:translate-x-1">→</span>
-          </a>
-          <a
-            href={profile.github}
-            target="_blank"
-            rel="noreferrer"
-            className="rounded-full border border-white/15 bg-ink/50 px-5 py-2.5 font-semibold text-white transition hover:border-white/40 hover:bg-white/5 sm:px-7 sm:py-3"
-          >
-            GitHub
-          </a>
-          <a
-            href={profile.linkedin}
-            target="_blank"
-            rel="noreferrer"
-            className="rounded-full border border-white/15 bg-ink/50 px-5 py-2.5 font-semibold text-white transition hover:border-white/40 hover:bg-white/5 sm:px-7 sm:py-3"
-          >
-            LinkedIn
-          </a>
+            Open to 2027 internships
+          </span>
+          <h1 className="mt-4 font-display text-3xl leading-[1.05] font-bold tracking-tight text-white sm:text-5xl">
+            Hi, I'm <span className="text-gradient">Cyril</span>.
+            <br />
+            <span className="text-xl text-zinc-200 sm:text-3xl">I build software that sees, moves &amp; computes.</span>
+          </h1>
+          <p className="mt-4 hidden leading-relaxed text-zinc-400 sm:block">
+            Computer Science student at Concordia University in {profile.location}, working across backends, computer
+            vision, ROS2 robotics and hybrid quantum algorithms.
+          </p>
+          <div className="mt-4 hidden flex-wrap gap-2 sm:flex">
+            {focus.map((f) => (
+              <span key={f} className="rounded-md border border-white/10 bg-ink/60 px-3 py-1 text-sm text-zinc-300">
+                {f}
+              </span>
+            ))}
+          </div>
+          <div className="pointer-events-auto mt-6 flex flex-wrap gap-3">
+            <a
+              href="#projects"
+              className="group inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-violet-500 to-cyan-400 px-5 py-2.5 font-semibold text-white shadow-lg shadow-violet-500/30 transition hover:shadow-violet-500/50 sm:px-7 sm:py-3"
+            >
+              View my work
+              <span className="transition group-hover:translate-x-1">→</span>
+            </a>
+            <a
+              href={profile.github}
+              target="_blank"
+              rel="noreferrer"
+              className="rounded-full border border-white/15 bg-ink/50 px-5 py-2.5 font-semibold text-white transition hover:border-white/40 hover:bg-white/5 sm:px-7 sm:py-3"
+            >
+              GitHub
+            </a>
+            <a
+              href={profile.linkedin}
+              target="_blank"
+              rel="noreferrer"
+              className="rounded-full border border-white/15 bg-ink/50 px-5 py-2.5 font-semibold text-white transition hover:border-white/40 hover:bg-white/5 sm:px-7 sm:py-3"
+            >
+              LinkedIn
+            </a>
+          </div>
         </div>
       </div>
 
       <div className="pointer-events-none absolute inset-x-0 bottom-6 z-10 flex flex-col items-start gap-2 pr-36 pl-4 text-sm text-zinc-400 sm:items-center sm:px-4">
         {mode && (
           <p className="rounded-full border border-white/10 bg-ink/70 px-4 py-2 backdrop-blur">
-            {mode.touch ? "Use the joystick to drive" : "Drive with WASD or arrow keys · roll onto a glowing pad"}
+            {mode.touch ? "Joystick to move · visit a sign" : "WASD / arrows to move · visit a sign to read my CV"}
           </p>
         )}
-        <a href="#about" className="pointer-events-auto px-4 py-1 transition hover:text-white">
+        <a
+          href="#about"
+          className="pointer-events-auto rounded-full bg-ink/70 px-4 py-1.5 backdrop-blur transition hover:text-white"
+        >
           Scroll for the full portfolio ↓
         </a>
       </div>

@@ -1,13 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { createWorld, stations, type StationId, type World } from "./scene";
-
-const blurbs: Record<StationId, string> = {
-  about: "Who I am and what I study.",
-  experience: "Dev roles in Singapore and at UNB.",
-  projects: "Quantum, computer vision, robotics, XR.",
-  skills: "Languages, tools and frameworks.",
-  contact: "Open to 2027 internships. Say hi!",
-};
+import CvPanel from "./CvPanel";
+import { createWorld, stations, type StationId, type Vehicle, type World } from "./scene";
 
 const keyMap: Record<string, [axis: "x" | "y", dir: number]> = {
   KeyW: ["y", 1],
@@ -20,16 +13,20 @@ const keyMap: Record<string, [axis: "x" | "y", dir: number]> = {
   ArrowRight: ["x", 1],
 };
 
-function scrollTo(id: StationId) {
-  document.getElementById(id)?.scrollIntoView({ behavior: "smooth" });
-}
+const vehicles: { id: Vehicle; label: string }[] = [
+  { id: "car", label: "🚗 Car" },
+  { id: "robot", label: "🤖 Robot" },
+];
 
-/** Full-bleed 3D scene: drive a little rover around and onto section pads. */
+/** Full-bleed 3D island: drive a car or walk a robot onto signs to read the CV in-game. */
 export default function Playground({ touch }: { touch: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const worldRef = useRef<World | null>(null);
   const stationRef = useRef<StationId | null>(null);
   const [station, setStation] = useState<StationId | null>(null);
+  // the panel the player closed while still standing on its sign
+  const [dismissed, setDismissed] = useState<StationId | null>(null);
+  const [vehicle, setVehicle] = useState<Vehicle>("car");
   const [ready, setReady] = useState(false);
   const [knob, setKnob] = useState({ x: 0, y: 0 });
 
@@ -46,6 +43,7 @@ export default function Playground({ touch }: { touch: boolean }) {
         onStation: (id) => {
           stationRef.current = id;
           setStation(id);
+          setDismissed(null);
         },
       });
       worldRef.current = world;
@@ -76,7 +74,8 @@ export default function Playground({ touch }: { touch: boolean }) {
     };
     const onDown = (e: KeyboardEvent) => {
       if (!visible || typing()) return;
-      if (e.code === "Enter" && stationRef.current) return scrollTo(stationRef.current);
+      if (e.code === "Escape") return setDismissed(stationRef.current);
+      if (e.code === "Enter") return setDismissed(null);
       if (!(e.code in keyMap)) return;
       // only hijack arrow keys while the scene fills most of the screen
       if (e.code.startsWith("Arrow")) {
@@ -134,7 +133,9 @@ export default function Playground({ touch }: { touch: boolean }) {
     if (input) input.x = input.y = 0;
   };
 
-  const s = stations.find((st) => st.id === station);
+  useEffect(() => worldRef.current?.setVehicle(vehicle), [vehicle, ready]);
+
+  const s = stations.find((st) => st.id === station && st.id !== dismissed);
 
   return (
     <>
@@ -144,21 +145,27 @@ export default function Playground({ touch }: { touch: boolean }) {
         className={`absolute inset-0 h-full w-full touch-pan-y transition-opacity duration-1000 ${ready ? "opacity-100" : "opacity-0"}`}
       />
 
-      {s && (
-        <div className="absolute inset-x-4 bottom-36 z-20 mx-auto max-w-sm sm:bottom-24" role="status">
-          <div
-            className="rounded-2xl border border-white/15 bg-ink/85 p-5 text-center shadow-2xl backdrop-blur-xl"
-            style={{ boxShadow: `0 0 40px -12px ${s.color}` }}
-          >
-            <p className="font-display text-xl font-bold text-white">{s.label}</p>
-            <p className="mt-1 text-sm text-zinc-400">{blurbs[s.id]}</p>
+      {s && <CvPanel id={s.id} label={s.label} color={s.color} onClose={() => setDismissed(s.id)} />}
+
+      {ready && (
+        <div
+          role="radiogroup"
+          aria-label="Choose how to explore"
+          className="absolute bottom-32 left-4 z-20 flex rounded-full border border-white/15 bg-ink/80 p-1 text-sm backdrop-blur sm:bottom-6 sm:left-6"
+        >
+          {vehicles.map((v) => (
             <button
-              onClick={() => scrollTo(s.id)}
-              className="mt-4 rounded-full bg-white px-5 py-2 text-sm font-semibold text-ink transition hover:scale-105"
+              key={v.id}
+              role="radio"
+              aria-checked={vehicle === v.id}
+              onClick={() => setVehicle(v.id)}
+              className={`rounded-full px-4 py-1.5 font-medium transition ${
+                vehicle === v.id ? "bg-white text-ink" : "text-zinc-300 hover:text-white"
+              }`}
             >
-              Open {s.label} {touch ? "" : "(Enter)"} ↓
+              {v.label}
             </button>
-          </div>
+          ))}
         </div>
       )}
 
