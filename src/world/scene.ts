@@ -1,5 +1,6 @@
 import {
   BoxGeometry,
+  BufferAttribute,
   BufferGeometry,
   CanvasTexture,
   CircleGeometry,
@@ -13,6 +14,8 @@ import {
   HemisphereLight,
   IcosahedronGeometry,
   InstancedMesh,
+  LineBasicMaterial,
+  LineSegments,
   Material,
   Mesh,
   MeshBasicMaterial,
@@ -22,6 +25,8 @@ import {
   PCFShadowMap,
   PerspectiveCamera,
   PlaneGeometry,
+  Points,
+  PointsMaterial,
   Quaternion,
   RingGeometry,
   Scene,
@@ -32,6 +37,7 @@ import {
 } from "three";
 import { addAnimals, type Kind } from "./animals";
 import { buildMoon } from "./moon";
+import type { Weather, WeatherKind } from "./weather";
 import {
   blobTexture,
   box,
@@ -73,6 +79,7 @@ export type WorldEvents = {
   /** Fade the screen to black (true) or back (false) around a level switch. */
   onFade: (on: boolean) => void;
   onPickups: (got: number, total: number) => void;
+  onAstronaut: (near: boolean) => void;
 };
 
 const ISLAND = 30; // grass radius
@@ -109,9 +116,11 @@ function buildEarth({ shadows, lowPower }: { shadows: boolean; lowPower: boolean
   const scene = new Scene();
   const sky = "#bfe3f7";
   scene.background = new Color(sky);
-  scene.fog = new Fog(sky, 45, 100);
+  const fog = new Fog(sky, 45, 100);
+  scene.fog = fog;
 
-  scene.add(new HemisphereLight("#e0f2fe", "#4d7c0f", 1.4));
+  const hemi = new HemisphereLight("#e0f2fe", "#4d7c0f", 1.4);
+  scene.add(hemi);
   const sun = new DirectionalLight("#fff7e6", 2.2);
   sun.position.set(-12, 25, 10);
   scene.add(sun, sun.target);
@@ -140,7 +149,8 @@ function buildEarth({ shadows, lowPower }: { shadows: boolean; lowPower: boolean
     scene.add(m);
     return m;
   };
-  const water = new Mesh(new PlaneGeometry(260, 260), new MeshStandardMaterial({ color: "#38bdf8", roughness: 0.3 }));
+  const waterMat = new MeshStandardMaterial({ color: "#38bdf8", roughness: 0.3 });
+  const water = new Mesh(new PlaneGeometry(260, 260), waterMat);
   water.rotation.x = -Math.PI / 2;
   water.position.y = -0.06;
   scene.add(water);
@@ -150,7 +160,7 @@ function buildEarth({ shadows, lowPower }: { shadows: boolean; lowPower: boolean
   foam.position.y = -0.04;
   scene.add(foam);
   flatDisc(34, "#f1dca7", -0.02);
-  flatDisc(ISLAND, "#7cc35a", 0);
+  const grassMat = flatDisc(ISLAND, "#7cc35a", 0).material as MeshStandardMaterial;
 
   // dirt paths from the spawn point to every sign and the space center
   const pathMat = new MeshStandardMaterial({ color: "#c8a268", roughness: 1 });
@@ -484,9 +494,167 @@ function buildEarth({ shadows, lowPower }: { shadows: boolean; lowPower: boolean
   }
   const animals = addAnimals(scene, critterSpots, { statics, radius: ISLAND - 1, shadows, rand });
 
+  // ---- street lamps that glow at night ----
+  const bulbMat = flat("#fde68a", { emissive: "#fbbf24", emissiveIntensity: 0 });
+  const poleMat = flat("#3f3f46");
+  const bulbGeo = new IcosahedronGeometry(0.25, 1);
+  for (const [x, z] of [
+    [0, 6.6],
+    [-4.6, 2],
+    [9, 3.7],
+    [16, 3.7],
+  ]) {
+    const lamp = new Group();
+    lamp.add(box(0.14, 2.6, 0.14, poleMat, 0, 1.3, 0));
+    const bulb = new Mesh(bulbGeo, bulbMat);
+    bulb.position.y = 2.7;
+    lamp.add(bulb);
+    lamp.position.set(x, 0, z);
+    cast(lamp);
+    scene.add(lamp);
+    statics.push({ x, z, r: 0.25 });
+  }
+
+  // ---- night sky ----
+  const nightStars: number[] = [];
+  for (let i = 0; i < 700; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const u = 0.15 + Math.random() * 0.85;
+    const s = Math.sqrt(1 - u * u);
+    nightStars.push(Math.cos(a) * s * 95, u * 95, Math.sin(a) * s * 95);
+  }
+  const starsGeo = new BufferGeometry();
+  starsGeo.setAttribute("position", new BufferAttribute(new Float32Array(nightStars), 3));
+  const skyStarMat = new PointsMaterial({ color: "#ffffff", size: 1.6, sizeAttenuation: false, transparent: true, fog: false });
+  const skyStars = new Points(starsGeo, skyStarMat);
+  scene.add(skyStars);
+
+  // ---- rain and snow: a box of particles that follows the player ----
+  const DROPS = lowPower ? 600 : 1400;
+  const drops = Array.from({ length: DROPS }, () => [Math.random() * 50 - 25, Math.random() * 22, Math.random() * 50 - 25]);
+  const rainGeo = new BufferGeometry();
+  rainGeo.setAttribute("position", new BufferAttribute(new Float32Array(DROPS * 6), 3));
+  const rain = new LineSegments(rainGeo, new LineBasicMaterial({ color: "#c7d2fe", transparent: true, opacity: 0.5 }));
+  const snowGeo = new BufferGeometry();
+  snowGeo.setAttribute("position", new BufferAttribute(new Float32Array(DROPS * 3), 3));
+  const snow = new Points(snowGeo, new PointsMaterial({ color: "#ffffff", size: 0.2 }));
+  for (const p of [rain, snow]) {
+    p.frustumCulled = false;
+    p.visible = false;
+    scene.add(p);
+  }
+  const fall = (dt: number, t: number, px: number, pz: number) => {
+    const isRain = rain.visible;
+    const pts = isRain ? rain : snow;
+    const arr = pts.geometry.attributes.position.array as Float32Array;
+    const wind = Math.min(6, (weather?.wind ?? 0) / 8);
+    const speed = isRain ? 24 : 2.2;
+    drops.forEach((d, i) => {
+      d[1] -= speed * dt;
+      d[0] += wind * dt * (isRain ? 1 : 0.4);
+      if (d[1] < 0) {
+        d[1] += 22;
+        d[0] = Math.random() * 50 - 25;
+      }
+      if (d[0] > 25) d[0] -= 50;
+      if (isRain) {
+        arr.set([d[0], d[1], d[2], d[0] - wind * 0.03, d[1] + 0.7, d[2]], i * 6);
+      } else arr.set([d[0] + Math.sin(t + i) * 0.3, d[1], d[2]], i * 3);
+    });
+    pts.geometry.attributes.position.needsUpdate = true;
+    pts.position.set(px, 0, pz);
+  };
+
+  // ---- day/night from the visitor's clock (and local sunrise/sunset when known) ----
+  let weather: Weather | null = null;
+  const env = { night: 0, hemi: 1.4, flash: 0, nextFlash: 2, timer: 0 };
+  const C = {
+    day: new Color("#bfe3f7"),
+    night: new Color("#0b1230"),
+    dusk: new Color("#f4a582"),
+    greyDay: new Color("#a3acb9"),
+    greyNight: new Color("#1c2230"),
+    water: new Color("#38bdf8"),
+    waterNight: new Color("#0c2a4a"),
+    sunWarm: new Color("#ffb070"),
+    sunDay: new Color("#fff7e6"),
+    moon: new Color("#9db4ff"),
+    hemiDay: new Color("#e0f2fe"),
+    hemiNight: new Color("#3b4a7a"),
+    groundDay: new Color("#4d7c0f"),
+    groundNight: new Color("#1a2e0a"),
+    cloud: new Color("#ffffff"),
+    grass: new Color("#7cc35a"),
+    snowy: new Color("#e8eef5"),
+    storm: new Color("#6b7280"),
+  };
+  const overcast: Record<WeatherKind, number> = { clear: 0, cloudy: 0.45, fog: 0.55, rain: 0.7, snow: 0.6, storm: 0.85 };
+  const fogRange: Record<WeatherKind, [number, number]> = {
+    clear: [45, 100],
+    cloudy: [40, 95],
+    fog: [6, 40],
+    rain: [22, 70],
+    snow: [18, 65],
+    storm: [18, 60],
+  };
+  const light = new Vector3(-12, 25, 10);
+  const updateSky = () => {
+    const now = Date.now();
+    const DAY = 864e5;
+    let rise: number;
+    let len: number;
+    if (weather?.sunrise && weather.sunset && weather.sunset > weather.sunrise) {
+      rise = weather.sunrise * 1000;
+      len = (weather.sunset - weather.sunrise) * 1000;
+    } else {
+      const d = new Date(now);
+      d.setHours(6, 0, 0, 0);
+      rise = +d;
+      len = 12 * 3600e3;
+    }
+    const since = (((now - rise) % DAY) + DAY) % DAY;
+    const isDay = since < len;
+    const p = isDay ? since / len : (since - len) / (DAY - len);
+    const elev = (isDay ? 1 : -1) * Math.sin(p * Math.PI);
+    const lin = Math.min(1, Math.max(0, (elev + 0.08) / 0.3));
+    const d = lin * lin * (3 - 2 * lin);
+    const kind = weather?.kind ?? "clear";
+    const c = overcast[kind];
+    env.night = 1 - d;
+
+    const sky = scene.background as Color;
+    sky.copy(C.night).lerp(C.day, d).lerp(C.dusk, Math.max(0, 1 - Math.abs(elev) / 0.18) * 0.5 * (1 - c));
+    sky.lerp(C.greyNight.clone().lerp(C.greyDay, d), c);
+    fog.color.copy(sky);
+    [fog.near, fog.far] = fogRange[kind];
+    if (isDay) {
+      sun.color.copy(C.sunWarm).lerp(C.sunDay, Math.min(1, elev / 0.4));
+      sun.intensity = 2.2 * Math.min(1, elev / 0.2 + 0.15) * (1 - c * 0.6);
+      light.set(-Math.cos(p * Math.PI) * 22, 6 + elev * 22, 10);
+    } else {
+      sun.color.copy(C.moon);
+      sun.intensity = 0.5 * (1 - c * 0.6);
+      light.set(Math.cos(p * Math.PI) * 18, 8 - elev * 20, -6);
+    }
+    env.hemi = (0.3 + 1.1 * d) * (1 - c * 0.25);
+    hemi.color.copy(C.hemiNight).lerp(C.hemiDay, d);
+    hemi.groundColor.copy(C.groundNight).lerp(C.groundDay, d);
+    waterMat.color.copy(C.waterNight).lerp(C.water, d);
+    cloudMat.color.copy(C.cloud).lerp(C.storm, c).multiplyScalar(0.3 + 0.7 * d);
+    for (const cl of clouds) cl.scale.setScalar(1 + c);
+    skyStarMat.opacity = (1 - d) * (1 - c);
+    skyStars.visible = skyStarMat.opacity > 0.02;
+    bulbMat.emissiveIntensity = (1 - d) * 2.2;
+    grassMat.color.copy(C.grass).lerp(C.snowy, kind === "snow" ? 0.6 : 0);
+    rain.visible = kind === "rain" || kind === "storm";
+    snow.visible = kind === "snow";
+  };
+  updateSky();
+
   const level: Level = {
     scene,
     sun,
+    light,
     statics,
     bodies,
     pickups,
@@ -504,9 +672,35 @@ function buildEarth({ shadows, lowPower }: { shadows: boolean; lowPower: boolean
         if (c.position.x > 55) c.position.x = -55;
       }
       foamMat.opacity = 0.45 + Math.sin(t * 0.8) * 0.15;
+
+      env.timer -= dt;
+      if (env.timer <= 0) {
+        env.timer = 5;
+        updateSky();
+      }
+      if (rain.visible || snow.visible) fall(dt, t, player.x, player.z);
+      // thunderstorms: the odd lightning flash
+      if (weather?.kind === "storm") {
+        env.nextFlash -= dt;
+        if (env.nextFlash < 0) {
+          env.flash = 1;
+          env.nextFlash = 3 + Math.random() * 7;
+        }
+      }
+      env.flash *= Math.exp(-10 * dt);
+      hemi.intensity = env.hemi + env.flash * 3;
     },
   };
-  return { level, ringMats, makeShadow };
+  return {
+    level,
+    ringMats,
+    makeShadow,
+    night: () => env.night,
+    setWeather(w: Weather) {
+      weather = w;
+      updateSky();
+    },
+  };
 }
 
 export function createWorld(canvas: HTMLCanvasElement, { lowPower, ...events }: WorldEvents & { lowPower: boolean }) {
@@ -525,7 +719,7 @@ export function createWorld(canvas: HTMLCanvasElement, { lowPower, ...events }: 
   const aim = new PerspectiveCamera();
 
   const earth = buildEarth({ shadows, lowPower });
-  const moon = buildMoon({ shadows, lowPower });
+  const moon = buildMoon({ shadows, lowPower, onAstronaut: events.onAstronaut });
   const levels: Record<LevelId, Level> = { earth: earth.level, moon };
   let levelId: LevelId = "earth";
   let lvl = levels.earth;
@@ -668,6 +862,7 @@ export function createWorld(canvas: HTMLCanvasElement, { lowPower, ...events }: 
 
   const step = (dt: number, t: number) => {
     lvl.tick(dt, t, { x: state.x, z: state.z, speed: phase === "play" ? state.speed : 0 });
+    car.lamp.emissiveIntensity = 0.6 + earth.night() * 2;
 
     for (const p of puffs) {
       if (!p.m.visible) continue;
@@ -727,7 +922,7 @@ export function createWorld(canvas: HTMLCanvasElement, { lowPower, ...events }: 
     }
 
     // the shadow camera follows the player
-    lvl.sun.position.set(state.x - 12, 25, state.z + 10);
+    lvl.sun.position.set(state.x, 0, state.z).add(lvl.light);
     lvl.sun.target.position.set(state.x, 0, state.z);
 
     aim.position.copy(camera.position);
@@ -963,6 +1158,7 @@ export function createWorld(canvas: HTMLCanvasElement, { lowPower, ...events }: 
       showVehicle();
       updateCamOffset();
     },
+    setWeather: earth.setWeather,
     jump() {
       if (phase !== "play" || state.air) return;
       state.air = true;

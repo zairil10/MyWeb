@@ -14,6 +14,7 @@ import {
   PlaneGeometry,
   Scene,
   SRGBColorSpace,
+  Vector3,
   type MeshStandardMaterialParameters,
 } from "three";
 
@@ -43,6 +44,8 @@ export type Rocket = ReturnType<typeof buildRocket>;
 export type Level = {
   scene: Scene;
   sun: DirectionalLight;
+  /** Where the sun sits relative to the player (it follows them for shadows). */
+  light: Vector3;
   statics: Circle[];
   bodies: Body[];
   pickups: Pickup[];
@@ -182,7 +185,7 @@ export function buildCar() {
     [-0.72, -0.78],
     [0.72, -0.78],
   ]);
-  return { group, body, wheels, frontPivots, wheelR: 0.36 };
+  return { group, body, wheels, frontPivots, wheelR: 0.36, lamp };
 }
 
 export function buildRover() {

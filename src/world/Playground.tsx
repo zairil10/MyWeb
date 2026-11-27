@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import CvPanel from "./CvPanel";
 import { createWorld, stations, type LevelId, type StationId, type Vehicle, type World } from "./scene";
+import { fetchWeather, weatherIcon, type Weather } from "./weather";
 
 const keyMap: Record<string, [axis: "x" | "y", dir: number]> = {
   KeyW: ["y", 1],
@@ -35,6 +36,8 @@ export default function Playground({ touch }: { touch: boolean }) {
   const [board, setBoard] = useState(false);
   const [fade, setFade] = useState(false);
   const [pickups, setPickups] = useState({ got: 0, total: 0 });
+  const [astronaut, setAstronaut] = useState(false);
+  const [weather, setWeather] = useState<Weather | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current!;
@@ -55,6 +58,7 @@ export default function Playground({ touch }: { touch: boolean }) {
         onLevel: setLevel,
         onFade: setFade,
         onPickups: (got, total) => setPickups({ got, total }),
+        onAstronaut: setAstronaut,
       });
       worldRef.current = world;
       setReady(true);
@@ -152,8 +156,25 @@ export default function Playground({ touch }: { touch: boolean }) {
 
   useEffect(() => worldRef.current?.setVehicle(vehicle), [vehicle, ready]);
 
+  // real weather where the visitor is; without it the island stays clear
+  useEffect(() => {
+    if (!ready) return;
+    const ac = new AbortController();
+    fetchWeather(ac.signal)
+      .then((w) => {
+        setWeather(w);
+        worldRef.current?.setWeather(w);
+      })
+      .catch(() => {});
+    return () => ac.abort();
+  }, [ready]);
+
   const s = level === "earth" && stations.find((st) => st.id === station && st.id !== dismissed);
   const moon = level === "moon";
+  const now = Date.now();
+  const night = weather?.sunrise && weather.sunset
+    ? now < weather.sunrise * 1000 || now > weather.sunset * 1000
+    : new Date().getHours() < 6 || new Date().getHours() >= 18;
 
   return (
     <>
@@ -166,12 +187,29 @@ export default function Playground({ touch }: { touch: boolean }) {
       {s && <CvPanel id={s.id} label={s.label} color={s.color} onClose={() => setDismissed(s.id)} />}
 
       {ready && (
-        <div className="absolute top-[4.5rem] right-3 z-20 flex items-center gap-2 text-xs sm:top-20 sm:right-6 sm:text-sm">
+        <div className="absolute top-[4.5rem] right-3 z-20 flex flex-col-reverse items-end gap-2 text-xs sm:top-20 sm:right-6 sm:flex-row sm:items-center sm:text-sm">
           {moon && <span className={`${chip} hidden px-3 py-1 text-zinc-200 sm:inline`}>🌕 On the Moon</span>}
+          {!moon && weather && (
+            <span className={`${chip} px-3 py-1 text-zinc-200`} title="Live weather where you are">
+              {weather.kind === "clear" && night ? "🌙" : weatherIcon[weather.kind]} {Math.round(weather.temp)}°C
+              {weather.city && <span className="text-zinc-400"> · {weather.city}</span>}
+            </span>
+          )}
           <span className={`${chip} px-3 py-1 font-medium text-zinc-100`} aria-label="Collected">
             {moon ? "💎" : "⭐"} {pickups.got}/{pickups.total}
           </span>
         </div>
+      )}
+
+      {moon && astronaut && !fade && (
+        <p
+          role="status"
+          className="absolute top-32 left-1/2 z-20 w-max max-w-[85vw] -translate-x-1/2 rounded-2xl border border-white/15 bg-ink/85 px-4 py-2.5 text-center text-sm text-zinc-100 shadow-xl backdrop-blur sm:top-36"
+        >
+          👩‍🚀 {pickups.got === pickups.total && pickups.total > 0
+            ? "You found every crystal. Mission complete! 🎉"
+            : `Welcome to Moon Base! Hop the craters with ${touch ? "⤒" : "Space"} and find all ${pickups.total} crystals.`}
+        </p>
       )}
 
       {ready && board && (

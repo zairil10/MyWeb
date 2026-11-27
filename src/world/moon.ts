@@ -7,6 +7,7 @@ import {
   DodecahedronGeometry,
   Float32BufferAttribute,
   Fog,
+  Group,
   HemisphereLight,
   IcosahedronGeometry,
   Mesh,
@@ -20,13 +21,56 @@ import {
   Scene,
   SphereGeometry,
   SRGBColorSpace,
+  Vector3,
+  type Material,
 } from "three";
 import { box, buildRocket, buildSign, castShadows, flat, rng, type Body, type Circle, type Level, type Pickup } from "./parts";
+
+function buildAstronaut() {
+  const group = new Group();
+  const suit = flat("#f4f4f5", { roughness: 0.6 });
+  const grey = flat("#a1a1aa");
+  const limb = (w: number, h: number, mat: Material, x: number, y: number) => {
+    const pivot = new Group();
+    pivot.position.set(x, y, 0);
+    pivot.add(box(w, h, w, mat, 0, -h / 2, 0));
+    group.add(pivot);
+    return pivot;
+  };
+  const legL = limb(0.22, 0.75, suit, -0.15, 0.78);
+  const legR = limb(0.22, 0.75, suit, 0.15, 0.78);
+  for (const leg of [legL, legR]) leg.add(box(0.26, 0.14, 0.34, grey, 0, -0.72, 0.04));
+  group.add(box(0.6, 0.72, 0.42, suit, 0, 1.12, 0));
+  group.add(box(0.5, 0.62, 0.26, grey, 0, 1.16, -0.32));
+  group.add(box(0.26, 0.18, 0.03, flat("#3b82f6"), 0, 1.2, 0.22));
+  group.add(box(0.06, 0.06, 0.03, new MeshBasicMaterial({ color: "#ef4444" }), 0.18, 1.3, 0.22));
+  const helmet = new Mesh(new SphereGeometry(0.32, 16, 12), suit);
+  helmet.position.y = 1.72;
+  const visor = new Mesh(
+    new SphereGeometry(0.26, 16, 12),
+    flat("#f59e0b", { metalness: 0.9, roughness: 0.15, emissive: "#78350f", emissiveIntensity: 0.4 }),
+  );
+  visor.scale.set(0.95, 0.72, 0.6);
+  visor.position.set(0, 1.72, 0.17);
+  group.add(helmet, visor);
+  const armL = limb(0.18, 0.62, suit, -0.4, 1.42);
+  const armR = limb(0.18, 0.62, suit, 0.4, 1.42);
+  return { group, legL, legR, armL, armR };
+}
 
 const RADIUS = 38; // drivable radius
 
 /** Moon level: cratered low-poly terrain with low gravity, boulders and crystals to collect. */
-export function buildMoon({ shadows, lowPower }: { shadows: boolean; lowPower: boolean }): Level {
+export function buildMoon({
+  shadows,
+  lowPower,
+  onAstronaut,
+}: {
+  shadows: boolean;
+  lowPower: boolean;
+  /** The player stopped next to the astronaut (true) or left (false). */
+  onAstronaut: (near: boolean) => void;
+}): Level {
   const rand = rng(42);
   const scene = new Scene();
   const space = "#05060f";
@@ -215,9 +259,34 @@ export function buildMoon({ shadows, lowPower }: { shadows: boolean; lowPower: b
     pickups.push({ mesh, x, z, y, taken: false });
   }
 
+  // ---- astronaut patrolling the base: waves when you stop by, leaps when bumped ----
+  const astro = buildAstronaut();
+  castShadows(astro.group, shadows);
+  scene.add(astro.group);
+  const route = [
+    [-3, 5],
+    [6, 5],
+    [8, -4],
+    [-4, -6],
+  ];
+  const me: Circle = {
+    x: route[0][0],
+    z: route[0][1],
+    r: 0.5,
+    hit: (_nx, _nz, strength) => {
+      if (strength > 1 && hop.y === 0) hop.vy = 4.2;
+    },
+  };
+  statics.push(me);
+  const hop = { y: 0, vy: 0, leg: 1, heading: 0, walk: 0, near: false };
+  const turnTo = (want: number, k: number) => {
+    hop.heading += Math.atan2(Math.sin(want - hop.heading), Math.cos(want - hop.heading)) * k;
+  };
+
   return {
     scene,
     sun,
+    light: new Vector3(15, 22, 8),
     statics,
     bodies,
     pickups,
@@ -227,9 +296,45 @@ export function buildMoon({ shadows, lowPower }: { shadows: boolean; lowPower: b
     height,
     rocket,
     pad: { ...pad, mat: padMat },
-    tick(dt) {
+    tick(dt, t, player) {
       earth.rotation.y += dt * 0.05;
       stars.rotation.y += dt * 0.003;
+
+      const dx = player.x - me.x;
+      const dz = player.z - me.z;
+      const dist = Math.hypot(dx, dz);
+      const near = dist < 5 && Math.abs(player.speed) < 1.5;
+      if (near !== hop.near) {
+        hop.near = near;
+        onAstronaut(near);
+      }
+      let moving = false;
+      if (near) turnTo(Math.atan2(dx, dz), Math.min(1, dt * 5));
+      else if (dist > 2.4) {
+        const [tx, tz] = route[hop.leg];
+        if (Math.hypot(tx - me.x, tz - me.z) < 0.3) hop.leg = (hop.leg + 1) % route.length;
+        turnTo(Math.atan2(tx - me.x, tz - me.z), Math.min(1, dt * 4));
+        me.x += Math.sin(hop.heading) * 1.3 * dt;
+        me.z += Math.cos(hop.heading) * 1.3 * dt;
+        moving = true;
+      }
+      // low-gravity bunny hops
+      if (moving && hop.y === 0 && hop.vy === 0) hop.vy = 1.3;
+      if (hop.y > 0 || hop.vy > 0) {
+        hop.vy -= 3.2 * dt;
+        hop.y += hop.vy * dt;
+        if (hop.y <= 0) hop.y = hop.vy = 0;
+      }
+      hop.walk += moving ? dt * 6 : 0;
+      const swing = moving ? Math.sin(hop.walk) * 0.5 : 0;
+      astro.legL.rotation.x = swing;
+      astro.legR.rotation.x = -swing;
+      astro.armL.rotation.x = -swing;
+      astro.armR.rotation.x = near ? 0 : swing;
+      astro.armR.rotation.z = near ? 2.6 + Math.sin(t * 8) * 0.4 : 0;
+      astro.group.position.set(me.x, height(me.x, me.z) + hop.y, me.z);
+      astro.group.rotation.y = hop.heading;
+      astro.group.rotation.x = hop.y > 0.5 ? -hop.vy * 0.08 : 0;
     },
   };
 }
