@@ -35,7 +35,7 @@ const content: Record<StationId, () => ReactNode> = {
     <>
       <div className="flex items-center gap-4">
         <img
-          src={`${import.meta.env.BASE_URL}me.jpg`}
+          src="./me.jpg"
           alt="Portrait of Cyril Costes"
           width={64}
           height={64}

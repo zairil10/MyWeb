@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import CvPanel from "./CvPanel";
-import { createWorld, stations, type StationId, type Vehicle, type World } from "./scene";
+import { createWorld, stations, type LevelId, type StationId, type Vehicle, type World } from "./scene";
 
 const keyMap: Record<string, [axis: "x" | "y", dir: number]> = {
   KeyW: ["y", 1],
@@ -18,7 +18,9 @@ const vehicles: { id: Vehicle; label: string }[] = [
   { id: "robot", label: "🤖 Robot" },
 ];
 
-/** Full-bleed 3D island: drive a car or walk a robot onto signs to read the CV in-game. */
+const chip = "rounded-full border border-white/15 bg-ink/80 backdrop-blur";
+
+/** Full-bleed 3D island: drive a car or walk a robot onto signs to read the CV, or fly to the moon. */
 export default function Playground({ touch }: { touch: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const worldRef = useRef<World | null>(null);
@@ -29,6 +31,10 @@ export default function Playground({ touch }: { touch: boolean }) {
   const [vehicle, setVehicle] = useState<Vehicle>("car");
   const [ready, setReady] = useState(false);
   const [knob, setKnob] = useState({ x: 0, y: 0 });
+  const [level, setLevel] = useState<LevelId>("earth");
+  const [board, setBoard] = useState(false);
+  const [fade, setFade] = useState(false);
+  const [pickups, setPickups] = useState({ got: 0, total: 0 });
 
   useEffect(() => {
     const canvas = canvasRef.current!;
@@ -45,6 +51,10 @@ export default function Playground({ touch }: { touch: boolean }) {
           setStation(id);
           setDismissed(null);
         },
+        onBoard: setBoard,
+        onLevel: setLevel,
+        onFade: setFade,
+        onPickups: (got, total) => setPickups({ got, total }),
       });
       worldRef.current = world;
       setReady(true);
@@ -72,14 +82,21 @@ export default function Playground({ touch }: { touch: boolean }) {
       const el = document.activeElement;
       return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
     };
+    // only hijack scrolling keys while the scene fills most of the screen
+    const onScreen = () => canvas.getBoundingClientRect().top > -window.innerHeight * 0.4;
     const onDown = (e: KeyboardEvent) => {
       if (!visible || typing()) return;
       if (e.code === "Escape") return setDismissed(stationRef.current);
       if (e.code === "Enter") return setDismissed(null);
+      if (e.code === "KeyE") return worldRef.current?.launch();
+      if (e.code === "Space") {
+        if (!onScreen() || document.activeElement instanceof HTMLButtonElement) return;
+        e.preventDefault();
+        return worldRef.current?.jump();
+      }
       if (!(e.code in keyMap)) return;
-      // only hijack arrow keys while the scene fills most of the screen
       if (e.code.startsWith("Arrow")) {
-        if (canvas.getBoundingClientRect().top < -window.innerHeight * 0.4) return;
+        if (!onScreen()) return;
         e.preventDefault();
       }
       held.add(e.code);
@@ -135,7 +152,8 @@ export default function Playground({ touch }: { touch: boolean }) {
 
   useEffect(() => worldRef.current?.setVehicle(vehicle), [vehicle, ready]);
 
-  const s = stations.find((st) => st.id === station && st.id !== dismissed);
+  const s = level === "earth" && stations.find((st) => st.id === station && st.id !== dismissed);
+  const moon = level === "moon";
 
   return (
     <>
@@ -148,10 +166,29 @@ export default function Playground({ touch }: { touch: boolean }) {
       {s && <CvPanel id={s.id} label={s.label} color={s.color} onClose={() => setDismissed(s.id)} />}
 
       {ready && (
+        <div className="absolute top-[4.5rem] right-3 z-20 flex items-center gap-2 text-xs sm:top-20 sm:right-6 sm:text-sm">
+          {moon && <span className={`${chip} hidden px-3 py-1 text-zinc-200 sm:inline`}>🌕 On the Moon</span>}
+          <span className={`${chip} px-3 py-1 font-medium text-zinc-100`} aria-label="Collected">
+            {moon ? "💎" : "⭐"} {pickups.got}/{pickups.total}
+          </span>
+        </div>
+      )}
+
+      {ready && board && (
+        <button
+          onClick={() => worldRef.current?.launch()}
+          className="absolute bottom-56 left-1/2 z-20 -translate-x-1/2 animate-bounce rounded-full bg-gradient-to-r from-orange-500 to-rose-500 px-5 py-2.5 text-sm font-semibold whitespace-nowrap text-white shadow-lg shadow-orange-500/40 sm:bottom-28 sm:px-6 sm:py-3 sm:text-base"
+        >
+          {moon ? "🌍 Return to Earth" : "🚀 Launch to the Moon"}
+          {!touch && <kbd className="ml-2 rounded bg-white/20 px-1.5 text-xs">E</kbd>}
+        </button>
+      )}
+
+      {ready && !moon && (
         <div
           role="radiogroup"
           aria-label="Choose how to explore"
-          className="absolute bottom-32 left-4 z-20 flex rounded-full border border-white/15 bg-ink/80 p-1 text-sm backdrop-blur sm:bottom-6 sm:left-6"
+          className={`${chip} absolute bottom-24 left-3 z-20 flex p-1 text-xs sm:bottom-6 sm:left-6 sm:text-sm`}
         >
           {vehicles.map((v) => (
             <button
@@ -159,7 +196,7 @@ export default function Playground({ touch }: { touch: boolean }) {
               role="radio"
               aria-checked={vehicle === v.id}
               onClick={() => setVehicle(v.id)}
-              className={`rounded-full px-4 py-1.5 font-medium transition ${
+              className={`rounded-full px-3 py-1 font-medium transition sm:px-4 sm:py-1.5 ${
                 vehicle === v.id ? "bg-white text-ink" : "text-zinc-300 hover:text-white"
               }`}
             >
@@ -170,23 +207,38 @@ export default function Playground({ touch }: { touch: boolean }) {
       )}
 
       {touch && ready && (
-        <div
-          className="absolute right-6 bottom-8 z-20 h-28 w-28 touch-none rounded-full border border-white/20 bg-white/5 backdrop-blur-sm"
-          onPointerDown={(e) => {
-            e.currentTarget.setPointerCapture(e.pointerId);
-            stick(e);
-          }}
-          onPointerMove={(e) => e.buttons && stick(e)}
-          onPointerUp={release}
-          onPointerCancel={release}
-          aria-label="Joystick: drag to drive"
-        >
+        <>
+          <button
+            onPointerDown={() => worldRef.current?.jump()}
+            aria-label="Jump"
+            className="absolute right-36 bottom-10 z-20 flex h-14 w-14 touch-none items-center justify-center rounded-full border border-white/20 bg-white/10 text-xl text-white backdrop-blur-sm active:bg-white/25"
+          >
+            ⤒
+          </button>
           <div
-            className="absolute top-1/2 left-1/2 h-12 w-12 rounded-full bg-gradient-to-br from-violet-400 to-cyan-300 shadow-lg shadow-violet-500/40"
-            style={{ transform: `translate(calc(-50% + ${knob.x * 32}px), calc(-50% + ${knob.y * 32}px))` }}
-          />
-        </div>
+            className="absolute right-5 bottom-6 z-20 h-28 w-28 touch-none rounded-full border border-white/20 bg-white/5 backdrop-blur-sm"
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              stick(e);
+            }}
+            onPointerMove={(e) => e.buttons && stick(e)}
+            onPointerUp={release}
+            onPointerCancel={release}
+            aria-label="Joystick: drag to drive"
+          >
+            <div
+              className="absolute top-1/2 left-1/2 h-12 w-12 rounded-full bg-gradient-to-br from-violet-400 to-cyan-300 shadow-lg shadow-violet-500/40"
+              style={{ transform: `translate(calc(-50% + ${knob.x * 32}px), calc(-50% + ${knob.y * 32}px))` }}
+            />
+          </div>
+        </>
       )}
+
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 z-40 bg-black transition-opacity duration-700"
+        style={{ opacity: fade ? 1 : 0 }}
+      />
     </>
   );
 }

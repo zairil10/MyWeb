@@ -18,20 +18,41 @@ import {
   MeshBasicMaterial,
   MeshStandardMaterial,
   Object3D,
+  OctahedronGeometry,
   PCFShadowMap,
   PerspectiveCamera,
   PlaneGeometry,
+  Quaternion,
   RingGeometry,
   Scene,
   SRGBColorSpace,
   Texture,
   Vector3,
   WebGLRenderer,
-  type MeshStandardMaterialParameters,
 } from "three";
+import { addAnimals, type Kind } from "./animals";
+import { buildMoon } from "./moon";
+import {
+  blobTexture,
+  box,
+  buildCar,
+  buildRobot,
+  buildRocket,
+  buildRover,
+  buildSign,
+  castShadows,
+  distToSegment,
+  flat,
+  rng,
+  type Body,
+  type Circle,
+  type Level,
+  type Pickup,
+} from "./parts";
 
 export type StationId = "about" | "experience" | "projects" | "skills" | "contact";
 export type Vehicle = "car" | "robot";
+export type LevelId = "earth" | "moon";
 
 export const stations: { id: StationId; label: string; x: number; z: number; color: string }[] = [
   { id: "about", label: "About me", x: -12, z: -6, color: "#d97706" },
@@ -44,66 +65,27 @@ export const stations: { id: StationId; label: string; x: number; z: number; col
 /** Steering input, each axis in [-1, 1]. Mutated by keyboard / joystick. */
 export type Input = { x: number; y: number };
 
+export type WorldEvents = {
+  onStation: (id: StationId | null) => void;
+  /** Player is standing on the boarding ring next to a rocket. */
+  onBoard: (on: boolean) => void;
+  onLevel: (level: LevelId) => void;
+  /** Fade the screen to black (true) or back (false) around a level switch. */
+  onFade: (on: boolean) => void;
+  onPickups: (got: number, total: number) => void;
+};
+
 const ISLAND = 30; // grass radius
-const WORLD_RADIUS = 31.5; // drivable radius (onto the beach)
 const PAD_RADIUS = 2.6;
+const ROCKET = { x: 25, z: 2 };
+const BOARD = { x: 19.5, z: 2 };
 
 const specs = {
   car: { max: 14, accel: 22, radius: 1.1, zoom: 1 },
   robot: { max: 6.5, accel: 30, radius: 0.8, zoom: 0.8 },
+  rover: { max: 10, accel: 14, radius: 1.3, zoom: 1.1 },
 };
-
-type Body = {
-  mesh: Object3D;
-  shadow?: Mesh;
-  x: number;
-  z: number;
-  vx: number;
-  vz: number;
-  r: number;
-  spin: number;
-  ball: boolean;
-};
-type Circle = { x: number; z: number; r: number };
-
-/** Small deterministic RNG so the island looks the same on every visit. */
-function rng(seed: number) {
-  return () => {
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function distToSegment(px: number, pz: number, ax: number, az: number, bx: number, bz: number) {
-  const dx = bx - ax;
-  const dz = bz - az;
-  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / (dx * dx + dz * dz)));
-  return Math.hypot(px - (ax + t * dx), pz - (az + t * dz));
-}
-
-function signTexture(text: string, color: string) {
-  const c = document.createElement("canvas");
-  c.width = 512;
-  c.height = 144;
-  const ctx = c.getContext("2d")!;
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.roundRect(4, 4, 504, 136, 24);
-  ctx.fill();
-  ctx.strokeStyle = "rgba(255,255,255,0.6)";
-  ctx.lineWidth = 6;
-  ctx.stroke();
-  ctx.font = `700 64px "Space Grotesk", system-ui, sans-serif`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillStyle = "#fff";
-  ctx.fillText(text, 256, 76);
-  const t = new CanvasTexture(c);
-  t.colorSpace = SRGBColorSpace;
-  return t;
-}
+type Drive = keyof typeof specs;
 
 function groundText(text: string) {
   const c = document.createElement("canvas");
@@ -122,121 +104,12 @@ function groundText(text: string) {
   return t;
 }
 
-function blobTexture() {
-  const c = document.createElement("canvas");
-  c.width = c.height = 64;
-  const ctx = c.getContext("2d")!;
-  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-  g.addColorStop(0, "rgba(0,0,0,0.45)");
-  g.addColorStop(1, "rgba(0,0,0,0)");
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 64, 64);
-  return new CanvasTexture(c);
-}
-
-const flat = (color: string, extra: MeshStandardMaterialParameters = {}) =>
-  new MeshStandardMaterial({ color, flatShading: true, roughness: 0.85, ...extra });
-
-function box(w: number, h: number, d: number, mat: Material, x = 0, y = 0, z = 0) {
-  const m = new Mesh(new BoxGeometry(w, h, d), mat);
-  m.position.set(x, y, z);
-  return m;
-}
-
-function buildCar() {
-  const group = new Group();
-  const body = new Group();
-  group.add(body);
-  const paint = flat("#ef4444", { roughness: 0.4 });
-  const white = flat("#f5f5f4");
-  const glass = flat("#1e293b", { roughness: 0.2 });
-  const dark = flat("#27272a");
-  body.add(box(1.4, 0.5, 2.4, paint, 0, 0.6, 0));
-  body.add(box(1.2, 0.5, 1.2, white, 0, 1.1, -0.2));
-  body.add(box(1.05, 0.34, 0.05, glass, 0, 1.12, 0.42));
-  body.add(box(1.05, 0.34, 0.05, glass, 0, 1.12, -0.82));
-  body.add(box(1.22, 0.3, 0.9, glass, 0, 1.12, -0.2));
-  const lamp = flat("#fde68a", { emissive: "#fde68a", emissiveIntensity: 0.6 });
-  const tail = flat("#7f1d1d");
-  for (const sx of [-0.45, 0.45]) {
-    body.add(box(0.3, 0.14, 0.05, lamp, sx, 0.68, 1.21));
-    body.add(box(0.3, 0.14, 0.05, tail, sx, 0.68, -1.21));
-  }
-  const wheelGeo = new CylinderGeometry(0.36, 0.36, 0.3, 12);
-  wheelGeo.rotateZ(Math.PI / 2);
-  const wheels: Mesh[] = [];
-  const frontPivots: Group[] = [];
-  for (const [wx, wz] of [
-    [-0.72, 0.78],
-    [0.72, 0.78],
-    [-0.72, -0.78],
-    [0.72, -0.78],
-  ]) {
-    const pivot = new Group();
-    pivot.position.set(wx, 0.36, wz);
-    const w = new Mesh(wheelGeo, dark);
-    pivot.add(w);
-    group.add(pivot);
-    wheels.push(w);
-    if (wz > 0) frontPivots.push(pivot);
-  }
-  return { group, body, wheels, frontPivots };
-}
-
-function buildRobot() {
-  const group = new Group();
-  const body = new Group();
-  group.add(body);
-  const shell = flat("#e5e7eb", { roughness: 0.5, metalness: 0.2 });
-  const accent = flat("#2563eb");
-  const dark = flat("#27272a");
-  const eye = new MeshBasicMaterial({ color: "#67e8f9" });
-
-  const limb = (w: number, h: number, d: number, mat: Material, x: number, y: number) => {
-    const pivot = new Group();
-    pivot.position.set(x, y, 0);
-    pivot.add(box(w, h, d, mat, 0, -h / 2, 0));
-    body.add(pivot);
-    return pivot;
-  };
-  const legL = limb(0.32, 1, 0.36, dark, -0.27, 1.05);
-  const legR = limb(0.32, 1, 0.36, dark, 0.27, 1.05);
-  for (const leg of [legL, legR]) leg.add(box(0.38, 0.14, 0.55, accent, 0, -1, 0.08));
-  const torso = new Group();
-  body.add(torso);
-  torso.add(box(1, 0.95, 0.65, shell, 0, 1.55, 0));
-  torso.add(box(0.5, 0.35, 0.05, accent, 0, 1.6, 0.34));
-  torso.add(box(0.75, 0.55, 0.6, shell, 0, 2.35, 0));
-  torso.add(box(0.62, 0.22, 0.05, dark, 0, 2.38, 0.31));
-  for (const sx of [-0.15, 0.15]) torso.add(box(0.1, 0.08, 0.02, eye, sx, 2.38, 0.34));
-  torso.add(box(0.04, 0.35, 0.04, dark, 0.22, 2.8, 0));
-  torso.add(box(0.12, 0.12, 0.12, new MeshBasicMaterial({ color: "#f43f5e" }), 0.22, 3, 0));
-  const armL = limb(0.22, 0.85, 0.26, shell, -0.63, 1.95);
-  const armR = limb(0.22, 0.85, 0.26, shell, 0.63, 1.95);
-  return { group, body, torso, legL, legR, armL, armR };
-}
-
-export function createWorld(
-  canvas: HTMLCanvasElement,
-  { onStation, lowPower }: { onStation: (id: StationId | null) => void; lowPower: boolean },
-) {
-  const renderer = new WebGLRenderer({
-    canvas,
-    antialias: !lowPower && devicePixelRatio < 2,
-    powerPreference: "default",
-  });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, lowPower ? 1.5 : 2));
-  const shadows = !lowPower;
-  if (shadows) {
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = PCFShadowMap;
-  }
-
+/** The island: CV signs, trees that wobble when hit, pushable props, stars and the space center. */
+function buildEarth({ shadows, lowPower }: { shadows: boolean; lowPower: boolean }) {
   const scene = new Scene();
   const sky = "#bfe3f7";
   scene.background = new Color(sky);
   scene.fog = new Fog(sky, 45, 100);
-  const camera = new PerspectiveCamera(45, 1, 0.1, 160);
 
   scene.add(new HemisphereLight("#e0f2fe", "#4d7c0f", 1.4));
   const sun = new DirectionalLight("#fff7e6", 2.2);
@@ -253,12 +126,7 @@ export function createWorld(
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.03;
   }
-  const cast = (o: Object3D) => {
-    if (!shadows) return;
-    o.traverse((c) => {
-      if (c instanceof Mesh) c.castShadow = true;
-    });
-  };
+  const cast = (o: Object3D) => castShadows(o, shadows);
   const receive = (m: Mesh) => {
     m.receiveShadow = shadows;
     return m;
@@ -284,16 +152,19 @@ export function createWorld(
   flatDisc(34, "#f1dca7", -0.02);
   flatDisc(ISLAND, "#7cc35a", 0);
 
-  // dirt paths from the spawn point to every sign
+  // dirt paths from the spawn point to every sign and the space center
   const pathMat = new MeshStandardMaterial({ color: "#c8a268", roughness: 1 });
-  for (const s of stations) {
-    const len = Math.hypot(s.x, s.z);
-    const p = receive(new Mesh(new PlaneGeometry(2.2, len), pathMat));
+  const path = (x: number, z: number, x0 = 0, z0 = 0) => {
+    const dx = x - x0;
+    const dz = z - z0;
+    const p = receive(new Mesh(new PlaneGeometry(2.2, Math.hypot(dx, dz)), pathMat));
     p.rotation.x = -Math.PI / 2;
-    p.rotation.z = -Math.atan2(s.x, -s.z);
-    p.position.set(s.x / 2, 0.01, s.z / 2);
+    p.rotation.z = -Math.atan2(dx, -dz);
+    p.position.set((x + x0) / 2, 0.01, (z + z0) / 2);
     scene.add(p);
-  }
+  };
+  for (const s of stations) path(s.x, s.z);
+  path(BOARD.x, BOARD.z, 0, BOARD.z);
   const plaza = flatDisc(3.2, "#c8a268", 0.012, 32);
   plaza.position.z = 2;
 
@@ -323,7 +194,6 @@ export function createWorld(
   // ---- signs on stone pads ----
   const ringMats: MeshBasicMaterial[] = [];
   const stone = flat("#d6d3d1");
-  const wood = flat("#8b5a2b");
   for (const s of stations) {
     const pad = receive(new Mesh(new CylinderGeometry(PAD_RADIUS, PAD_RADIUS + 0.1, 0.14, 32), stone));
     pad.position.set(s.x, 0.07, s.z);
@@ -334,22 +204,42 @@ export function createWorld(
     ring.rotation.x = -Math.PI / 2;
     ring.position.set(s.x, 0.15, s.z);
     scene.add(ring);
-
-    const sign = new Group();
-    sign.position.set(s.x, 0, s.z - PAD_RADIUS - 0.5);
-    for (const px of [-1.4, 1.4]) sign.add(box(0.16, 2.3, 0.16, wood, px, 1.15, 0));
-    const back = box(3.6, 1, 0.08, wood, 0, 2, 0.02);
-    const board = new Mesh(
-      new PlaneGeometry(3.6, 1),
-      new MeshStandardMaterial({ map: signTexture(s.label, s.color), transparent: true, roughness: 0.8 }),
-    );
-    board.position.set(0, 2, 0.08);
-    back.rotation.x = board.rotation.x = -0.35;
-    sign.add(back, board);
+    const sign = buildSign(s.label, s.color, s.x, s.z - PAD_RADIUS - 0.5, statics);
     cast(sign);
     scene.add(sign);
-    statics.push({ x: s.x - 1.4, z: sign.position.z, r: 0.3 }, { x: s.x + 1.4, z: sign.position.z, r: 0.3 });
   }
+
+  // ---- space center: launch pad, rocket, gantry tower, boarding ring ----
+  const launchPad = receive(new Mesh(new CylinderGeometry(4, 4.2, 0.2, 32), flat("#9ca3af")));
+  launchPad.position.set(ROCKET.x, 0.1, ROCKET.z);
+  scene.add(launchPad);
+  const rocket = buildRocket();
+  rocket.group.position.set(ROCKET.x, 0, ROCKET.z);
+  cast(rocket.group);
+  scene.add(rocket.group);
+  const tower = new Group();
+  const steel = flat("#f97316");
+  for (const [tx, tz] of [
+    [-0.5, -0.5],
+    [0.5, -0.5],
+    [-0.5, 0.5],
+    [0.5, 0.5],
+  ])
+    tower.add(box(0.14, 9, 0.14, steel, tx, 4.5, tz));
+  for (let y = 1; y < 9; y += 1.5) tower.add(box(1.1, 0.1, 1.1, steel, 0, y, 0));
+  tower.add(box(1.4, 0.12, 0.2, steel, -1, 6.5, 0));
+  tower.position.set(ROCKET.x + 2.3, 0, ROCKET.z - 0.6);
+  cast(tower);
+  scene.add(tower);
+  statics.push({ x: ROCKET.x, z: ROCKET.z, r: 1.4 }, { x: tower.position.x, z: tower.position.z, r: 0.9 });
+  const padMat = new MeshBasicMaterial({ color: "#f97316", transparent: true, opacity: 0.8 });
+  const boardRing = new Mesh(new RingGeometry(1.4, 1.7, 40), padMat);
+  boardRing.rotation.x = -Math.PI / 2;
+  boardRing.position.set(BOARD.x, 0.05, BOARD.z);
+  scene.add(boardRing);
+  const scSign = buildSign("Space Center", "#ea580c", BOARD.x + 0.5, BOARD.z - 3.2, statics);
+  cast(scSign);
+  scene.add(scSign);
 
   // ---- pushable props (positions also kept clear of trees) ----
   const propSpots: [number, number, boolean][] = [
@@ -372,6 +262,8 @@ export function createWorld(
   const isClear = (x: number, z: number, margin: number) => {
     if (Math.hypot(x, z - 2) < 5 + margin) return false;
     if (Math.abs(z + 4.5) < 1.6 + margin && Math.abs(x) < 8.5) return false;
+    if (Math.hypot(x - ROCKET.x + 2, z - ROCKET.z) < 7.5 + margin) return false;
+    if (distToSegment(x, z, 0, BOARD.z, BOARD.x, BOARD.z) < 1.3 + margin) return false;
     for (const s of stations) {
       if (Math.hypot(x - s.x, z - s.z) < PAD_RADIUS + 2 + margin) return false;
       if (distToSegment(x, z, 0, 0, s.x, s.z) < 1.3 + margin) return false;
@@ -385,12 +277,25 @@ export function createWorld(
     return [Math.cos(a) * d, Math.sin(a) * d] as const;
   };
 
-  const trees: { x: number; z: number; s: number; pine: boolean }[] = [];
+  type Tree = {
+    x: number;
+    z: number;
+    s: number;
+    pine: boolean;
+    rot: number;
+    /** index into the pine or round crown meshes */
+    k: number;
+    wob: number;
+    t: number;
+    ax: number;
+    az: number;
+  };
+  const trees: Tree[] = [];
   const treeCount = lowPower ? 45 : 70;
   for (let tries = 0; trees.length < treeCount && tries < 3000; tries++) {
     const [x, z] = randomSpot(6, ISLAND - 2);
     if (!isClear(x, z, 1.2) || trees.some((t) => Math.hypot(t.x - x, t.z - z) < 2.6)) continue;
-    trees.push({ x, z, s: 0.8 + rand() * 0.6, pine: rand() < 0.55 });
+    trees.push({ x, z, s: 0.8 + rand() * 0.6, pine: rand() < 0.55, rot: 0, k: 0, wob: 0, t: 0, ax: 0, az: 0 });
   }
   const dummy = new Object3D();
   const color = new Color();
@@ -415,21 +320,63 @@ export function createWorld(
   const roundTop = instanced(new IcosahedronGeometry(1.25, 0).translate(0, 2.3, 0), rounds.length);
   trees.forEach((t, i) => {
     place(trunks, i, t.x, 0, t.z, t.s);
-    statics.push({ x: t.x, z: t.z, r: 0.45 * t.s });
+    // ramming a tree makes it sway away from the player
+    statics.push({
+      x: t.x,
+      z: t.z,
+      r: 0.45 * t.s,
+      hit: (nx, nz, strength) => {
+        if (strength < 1.5) return;
+        t.wob = Math.min(0.3, Math.max(t.wob, strength * 0.025));
+        t.t = 0;
+        t.ax = -nz;
+        t.az = nx;
+      },
+    });
   });
   pines.forEach((t, i) => {
-    const rot = rand() * 6;
-    place(pineLow, i, t.x, 0, t.z, t.s, rot);
-    place(pineTop, i, t.x, 0, t.z, t.s, rot);
+    t.rot = rand() * 6;
+    t.k = i;
+    place(pineLow, i, t.x, 0, t.z, t.s, t.rot);
+    place(pineTop, i, t.x, 0, t.z, t.s, t.rot);
     color.setHSL(0.36 + rand() * 0.04, 0.45, 0.28 + rand() * 0.08);
     pineLow.setColorAt(i, color);
     pineTop.setColorAt(i, color);
   });
   rounds.forEach((t, i) => {
-    place(roundTop, i, t.x, 0, t.z, t.s, rand() * 6);
+    t.rot = rand() * 6;
+    t.k = i;
+    place(roundTop, i, t.x, 0, t.z, t.s, t.rot);
     color.setHSL(0.24 + rand() * 0.08, 0.5, 0.42 + rand() * 0.1);
     roundTop.setColorAt(i, color);
   });
+  const tilt = new Quaternion();
+  const yaw = new Quaternion();
+  const axis = new Vector3();
+  const up = new Vector3(0, 1, 0);
+  const pose = (m: InstancedMesh, i: number, t: Tree, rot: number) => {
+    yaw.setFromAxisAngle(up, rot);
+    dummy.quaternion.multiplyQuaternions(tilt, yaw);
+    dummy.position.set(t.x, 0, t.z);
+    dummy.scale.setScalar(t.s);
+    dummy.updateMatrix();
+    m.setMatrixAt(i, dummy.matrix);
+    m.instanceMatrix.needsUpdate = true;
+  };
+  const swayTrees = (dt: number) => {
+    trees.forEach((t, i) => {
+      if (t.wob === 0) return;
+      t.t += dt;
+      t.wob *= Math.exp(-2.2 * dt);
+      if (t.wob < 0.002) t.wob = 0;
+      tilt.setFromAxisAngle(axis.set(t.ax, 0, t.az), t.wob * Math.sin(t.t * 13));
+      pose(trunks, i, t, 0);
+      if (t.pine) {
+        pose(pineLow, t.k, t, t.rot);
+        pose(pineTop, t.k, t, t.rot);
+      } else pose(roundTop, t.k, t, t.rot);
+    });
+  };
 
   // rocks
   const rockCount = 14;
@@ -505,23 +452,119 @@ export function createWorld(
   const ballGeo = new IcosahedronGeometry(0.6, 1);
   propSpots.forEach(([x, z, ball], i) => {
     const mesh = new Mesh(ball ? ballGeo : boxGeo, ball ? ballMats[i % ballMats.length] : crateMat);
-    mesh.position.set(x, ball ? 0.6 : 0.5, z);
     cast(mesh);
     scene.add(mesh);
     const r = ball ? 0.6 : 0.62;
-    bodies.push({ mesh, shadow: makeShadow(ball ? 1.6 : 1.8), x, z, vx: 0, vz: 0, r, spin: 0, ball });
+    const y0 = ball ? 0.6 : 0.5;
+    bodies.push({ mesh, shadow: makeShadow(ball ? 1.6 : 1.8), x, z, y0, vx: 0, vz: 0, r, spin: 0, ball });
   });
 
-  // ---- vehicles ----
+  // ---- stars to collect ----
+  const pickups: Pickup[] = [];
+  const starGeo = new OctahedronGeometry(0.42, 0);
+  const starMat = flat("#fbbf24", { emissive: "#f59e0b", emissiveIntensity: 0.7, roughness: 0.3 });
+  for (let tries = 0; pickups.length < 10 && tries < 2000; tries++) {
+    const [x, z] = randomSpot(7, ISLAND - 2);
+    if (!isClear(x, z, 0) || statics.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + 1.2)) continue;
+    if (pickups.some((p) => Math.hypot(p.x - x, p.z - z) < 8)) continue;
+    const mesh = new Mesh(starGeo, starMat);
+    mesh.scale.y = 1.4;
+    mesh.position.set(x, 1.1, z);
+    scene.add(mesh);
+    pickups.push({ mesh, x, z, y: 1.1, taken: false });
+  }
+
+  // ---- cute critters ----
+  const kinds: Kind[] = ["hamster", "hamster", "hamster", "hamster", "hamster", "bunny", "bunny", "bunny", "chick", "chick", "chick", "chick"];
+  const critterSpots: { kind: Kind; x: number; z: number }[] = [];
+  for (let tries = 0; critterSpots.length < kinds.length && tries < 2000; tries++) {
+    const [x, z] = randomSpot(5, ISLAND - 4);
+    if (statics.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + 1)) continue;
+    critterSpots.push({ kind: kinds[critterSpots.length], x, z });
+  }
+  const animals = addAnimals(scene, critterSpots, { statics, radius: ISLAND - 1, shadows, rand });
+
+  const level: Level = {
+    scene,
+    sun,
+    statics,
+    bodies,
+    pickups,
+    radius: 31.5, // onto the beach
+    gravity: 22,
+    jump: 7,
+    height: () => 0,
+    rocket,
+    pad: { ...BOARD, mat: padMat },
+    tick(dt, t, player) {
+      swayTrees(dt);
+      animals(dt, t, player);
+      for (const [i, c] of clouds.entries()) {
+        c.position.x += dt * (0.4 + i * 0.05);
+        if (c.position.x > 55) c.position.x = -55;
+      }
+      foamMat.opacity = 0.45 + Math.sin(t * 0.8) * 0.15;
+    },
+  };
+  return { level, ringMats, makeShadow };
+}
+
+export function createWorld(canvas: HTMLCanvasElement, { lowPower, ...events }: WorldEvents & { lowPower: boolean }) {
+  const renderer = new WebGLRenderer({
+    canvas,
+    antialias: !lowPower && devicePixelRatio < 2,
+    powerPreference: "default",
+  });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, lowPower ? 1.5 : 2));
+  const shadows = !lowPower;
+  if (shadows) {
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = PCFShadowMap;
+  }
+  const camera = new PerspectiveCamera(45, 1, 0.1, 220);
+  const aim = new PerspectiveCamera();
+
+  const earth = buildEarth({ shadows, lowPower });
+  const moon = buildMoon({ shadows, lowPower });
+  const levels: Record<LevelId, Level> = { earth: earth.level, moon };
+  let levelId: LevelId = "earth";
+  let lvl = levels.earth;
+
+  // ---- vehicles: car / robot on the island, rover on the moon ----
   const car = buildCar();
   const robot = buildRobot();
-  cast(car.group);
-  cast(robot.group);
-  scene.add(car.group, robot.group);
-  robot.group.visible = false;
-  const vehicleShadow = makeShadow(3);
-  let vehicle: Vehicle = "car";
-  const state = { x: 0, z: 2, heading: Math.PI, speed: 0, steer: 0, walk: 0 };
+  const rover = buildRover();
+  for (const v of [car, robot, rover]) {
+    castShadows(v.group, shadows);
+    v.group.rotation.order = "YXZ";
+  }
+  earth.level.scene.add(car.group, robot.group);
+  moon.scene.add(rover.group);
+  const vehicleShadow = earth.makeShadow(3);
+  let earthVehicle: Vehicle = "car";
+  let vehicle: Drive = "car";
+  const state = { x: 0, z: 2, y: 0, vy: 0, air: false, heading: Math.PI, speed: 0, steer: 0, walk: 0 };
+
+  // smoke puffs for launches and landings
+  const puffGeo = new IcosahedronGeometry(0.8, 0);
+  const puffs = Array.from({ length: 16 }, () => {
+    const m = new Mesh(puffGeo, new MeshBasicMaterial({ color: "#e5e7eb", transparent: true, opacity: 0 }));
+    m.visible = false;
+    return { m, vx: 0, vz: 0, life: 0 };
+  });
+  let nextPuff = 0;
+  const emitPuff = () => {
+    const p = puffs[nextPuff++ % puffs.length];
+    const r = lvl.rocket.group.position;
+    const a = Math.random() * Math.PI * 2;
+    const sp = 2 + Math.random() * 3;
+    lvl.scene.add(p.m);
+    p.m.visible = true;
+    p.m.position.set(r.x, lvl.height(r.x, r.z) + 0.4, r.z);
+    p.vx = Math.cos(a) * sp;
+    p.vz = Math.sin(a) * sp;
+    p.life = 1;
+  };
 
   // ---- loop ----
   const input: Input = { x: 0, y: 0 };
@@ -529,16 +572,29 @@ export function createWorld(
   let raf = 0;
   let last = performance.now();
   let current: StationId | null = null;
+  let onPad = false;
+  let phase: "play" | "launch" | "land" = "play";
+  let phaseT = 0;
+  let faded = false;
   const camOffset = new Vector3();
   const frameShift = new Vector3();
   const desired = new Vector3();
+  const look = new Vector3();
   const tmp = new Vector3();
   let aspect = 1;
 
+  const showVehicle = () => {
+    const play = phase === "play";
+    car.group.visible = play && vehicle === "car";
+    robot.group.visible = play && vehicle === "robot";
+    rover.group.visible = play && vehicle === "rover";
+    if (vehicleShadow) vehicleShadow.visible = play;
+  };
   const updateCamOffset = () => {
     const zoom = (aspect < 1 ? 1.25 : 1) * specs[vehicle].zoom;
     camOffset.set(0, 15 * zoom, 13 * zoom);
   };
+  const emitPickups = () => events.onPickups(lvl.pickups.filter((p) => p.taken).length, lvl.pickups.length);
   const resize = () => {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
@@ -547,18 +603,18 @@ export function createWorld(
     aspect = camera.aspect = w / h;
     camera.fov = aspect < 1 ? 60 : 45;
     camera.updateProjectionMatrix();
-    // keep the vehicle clear of the hero text: to the right on wide screens, lower on tall ones
-    if (aspect > 1.2) frameShift.set(-6, 0, -2);
-    else frameShift.set(0, 0, -9);
+    // keep the vehicle clear of the hero card: a little right on wide screens, a little lower on tall ones
+    if (aspect > 1.2) frameShift.set(-3, 0, -1);
+    else frameShift.set(0, 0, -4);
     updateCamOffset();
   };
   const ro = new ResizeObserver(resize);
   ro.observe(canvas);
   resize();
 
-  /** Push a circle out of the first static obstacle it overlaps; returns the contact normal. */
+  /** Push a circle out of the first static obstacle it overlaps; returns that obstacle and the contact normal. */
   const collideStatic = (b: { x: number; z: number }, r: number) => {
-    for (const o of statics) {
+    for (const o of lvl.statics) {
       const dx = b.x - o.x;
       const dz = b.z - o.z;
       const dist = Math.hypot(dx, dz);
@@ -566,19 +622,127 @@ export function createWorld(
       if (dist < min && dist > 0) {
         b.x = o.x + (dx / dist) * min;
         b.z = o.z + (dz / dist) * min;
-        return [dx / dist, dz / dist] as const;
+        return { o, nx: dx / dist, nz: dz / dist };
       }
     }
     return null;
   };
 
+  const switchLevel = () => {
+    lvl.rocket.group.position.y = 0;
+    lvl.rocket.flame.visible = false;
+    for (const p of puffs) p.m.visible = false;
+    levelId = levelId === "earth" ? "moon" : "earth";
+    lvl = levels[levelId];
+    vehicle = levelId === "moon" ? "rover" : earthVehicle;
+    state.x = lvl.pad.x - 3; // step off the boarding ring
+    state.z = lvl.pad.z;
+    state.y = lvl.height(state.x, state.z);
+    state.vy = 0;
+    state.air = false;
+    state.speed = 0;
+    state.heading = -Math.PI / 2; // facing away from the rocket
+    phase = "land";
+    phaseT = 0;
+    lvl.rocket.group.position.y = 24;
+    lvl.rocket.flame.visible = true;
+    updateCamOffset();
+    showVehicle();
+    rocketCam(1);
+    events.onLevel(levelId);
+    emitPickups();
+  };
+
+  const rocketCam = (k: number) => {
+    const r = lvl.rocket.group.position;
+    const base = lvl.height(r.x, r.z);
+    desired.set(r.x - 4, base + Math.max(4, r.y * 0.6 + 4), r.z + 18 * (aspect < 1 ? 1.4 : 1));
+    look.set(r.x, r.y + 4, r.z);
+    camera.position.lerp(desired, k);
+  };
+
+  const flicker = (t: number) => {
+    const f = lvl.rocket.flame;
+    f.scale.set(1, 0.85 + Math.sin(t * 40) * 0.15 + Math.random() * 0.1, 1);
+  };
+
   const step = (dt: number, t: number) => {
+    lvl.tick(dt, t, { x: state.x, z: state.z, speed: phase === "play" ? state.speed : 0 });
+
+    for (const p of puffs) {
+      if (!p.m.visible) continue;
+      p.life -= dt * 0.6;
+      if (p.life <= 0) {
+        p.m.visible = false;
+        continue;
+      }
+      p.m.position.x += p.vx * dt;
+      p.m.position.z += p.vz * dt;
+      p.m.position.y += dt * 0.6;
+      p.m.scale.setScalar(1 + (1 - p.life) * 2.5);
+      (p.m.material as MeshBasicMaterial).opacity = p.life * 0.8;
+    }
+    for (const [i, p] of lvl.pickups.entries()) {
+      if (p.taken) continue;
+      p.mesh.rotation.y += dt * 2;
+      p.mesh.position.y = p.y + Math.sin(t * 2 + i) * 0.15;
+    }
+    lvl.pad.mat.opacity = onPad ? 1 : 0.55 + Math.sin(t * 3) * 0.3;
+
+    if (phase === "launch") {
+      phaseT += dt;
+      const r = lvl.rocket;
+      r.flame.visible = true;
+      flicker(t);
+      r.group.position.y = Math.max(0, phaseT - 0.8) ** 2 * 2.4;
+      if (phaseT < 2.2 && Math.random() < dt * 30) emitPuff();
+      if (phaseT > 2.6 && !faded) {
+        faded = true;
+        events.onFade(true);
+      }
+      rocketCam(1 - Math.exp(-2.5 * dt));
+      const shake = phaseT < 2.5 ? 0.12 : 0;
+      look.x += (Math.random() - 0.5) * shake;
+      look.y += (Math.random() - 0.5) * shake;
+      if (phaseT > 3.4) switchLevel();
+    } else if (phase === "land") {
+      phaseT += dt;
+      const r = lvl.rocket;
+      const p = Math.min(1, phaseT / 2.8);
+      r.group.position.y = 24 * (1 - p) ** 2;
+      r.flame.visible = p < 1;
+      flicker(t);
+      if (r.group.position.y < 3 && p < 1 && Math.random() < dt * 25) emitPuff();
+      if (faded && phaseT > 0.2) {
+        faded = false;
+        events.onFade(false);
+      }
+      rocketCam(1 - Math.exp(-2.5 * dt));
+      if (phaseT > 3.3) {
+        phase = "play";
+        showVehicle();
+      }
+    } else {
+      play(dt, t);
+    }
+
+    // the shadow camera follows the player
+    lvl.sun.position.set(state.x - 12, 25, state.z + 10);
+    lvl.sun.target.position.set(state.x, 0, state.z);
+
+    aim.position.copy(camera.position);
+    aim.lookAt(look);
+    camera.quaternion.slerp(aim.quaternion, 1 - Math.exp(-6 * dt));
+  };
+
+  const play = (dt: number, t: number) => {
     const spec = specs[vehicle];
+    const wheeled = vehicle !== "robot";
     state.speed += input.y * spec.accel * dt;
     state.speed *= Math.exp(-(input.y === 0 ? 3 : 0.9) * dt);
     state.speed = Math.max(-spec.max * 0.5, Math.min(spec.max, state.speed));
     state.steer += (input.x - state.steer) * Math.min(1, dt * 10);
-    if (vehicle === "car") state.heading -= state.steer * 2.6 * dt * Math.max(-1, Math.min(1, state.speed / 4));
+    if (wheeled) state.heading -= state.steer * 2.6 * dt * Math.max(-1, Math.min(1, state.speed / 4));
     else state.heading -= state.steer * 3 * dt; // robots turn on the spot
     const fx = Math.sin(state.heading);
     const fz = Math.cos(state.heading);
@@ -586,23 +750,45 @@ export function createWorld(
     state.z += fz * state.speed * dt;
 
     const d = Math.hypot(state.x, state.z);
-    if (d > WORLD_RADIUS - spec.radius) {
-      const s = (WORLD_RADIUS - spec.radius) / d;
+    if (d > lvl.radius - spec.radius) {
+      const s = (lvl.radius - spec.radius) / d;
       state.x *= s;
       state.z *= s;
       state.speed *= -0.3;
     }
-    if (collideStatic(state, spec.radius)) state.speed *= vehicle === "car" ? -0.3 : 0;
+    const contact = collideStatic(state, spec.radius);
+    if (contact) {
+      contact.o.hit?.(contact.nx, contact.nz, Math.abs(state.speed));
+      state.speed *= wheeled ? -0.3 : 0;
+    }
+
+    // vertical: follow the ground, fly off ridges, fall with the level's gravity
+    const gy = lvl.height(state.x, state.z);
+    if (state.air) {
+      state.vy -= lvl.gravity * dt;
+      state.y += state.vy * dt;
+      if (state.y <= gy) {
+        state.y = gy;
+        state.vy = 0;
+        state.air = false;
+      }
+    } else if (gy < state.y - 0.03 && state.vy > 1) {
+      state.air = true;
+    } else {
+      state.vy = Math.min(12, (gy - state.y) / dt);
+      state.y = gy;
+    }
 
     // props: pushed by the vehicle, bounce off each other and the scenery
     const cvx = fx * state.speed;
     const cvz = fz * state.speed;
+    const bodies = lvl.bodies;
     for (const b of bodies) {
       const dx = b.x - state.x;
       const dz = b.z - state.z;
       const dist = Math.hypot(dx, dz);
       const min = b.r + spec.radius;
-      if (dist < min && dist > 0) {
+      if (dist < min && dist > 0 && state.y - lvl.height(b.x, b.z) < b.y0 + b.r) {
         const nx = dx / dist;
         const nz = dz / dist;
         b.x = state.x + nx * min;
@@ -651,21 +837,21 @@ export function createWorld(
       b.vz *= drag;
       b.spin *= Math.exp(-3 * dt);
       const bd = Math.hypot(b.x, b.z);
-      if (bd > WORLD_RADIUS - b.r) {
+      if (bd > lvl.radius - b.r) {
         const nx = b.x / bd;
         const nz = b.z / bd;
-        b.x = nx * (WORLD_RADIUS - b.r);
-        b.z = nz * (WORLD_RADIUS - b.r);
+        b.x = nx * (lvl.radius - b.r);
+        b.z = nz * (lvl.radius - b.r);
         const vn = b.vx * nx + b.vz * nz;
         b.vx -= 1.6 * vn * nx;
         b.vz -= 1.6 * vn * nz;
       }
       const n = collideStatic(b, b.r);
       if (n) {
-        const vn = b.vx * n[0] + b.vz * n[1];
+        const vn = b.vx * n.nx + b.vz * n.nz;
         if (vn < 0) {
-          b.vx -= 1.6 * vn * n[0];
-          b.vz -= 1.6 * vn * n[1];
+          b.vx -= 1.6 * vn * n.nx;
+          b.vz -= 1.6 * vn * n.nz;
         }
       }
       const speed = Math.hypot(b.vx, b.vz);
@@ -675,22 +861,32 @@ export function createWorld(
       } else {
         b.mesh.rotation.y += b.spin * dt;
       }
-      b.mesh.position.x = b.x;
-      b.mesh.position.z = b.z;
+      b.mesh.position.set(b.x, lvl.height(b.x, b.z) + b.y0, b.z);
       b.shadow?.position.set(b.x, 0.04, b.z);
     }
 
     // animate the active vehicle
-    const g = vehicle === "car" ? car.group : robot.group;
-    g.position.set(state.x, 0, state.z);
+    const g = vehicle === "car" ? car.group : vehicle === "robot" ? robot.group : rover.group;
+    g.position.set(state.x, state.y, state.z);
     g.rotation.y = state.heading;
+    let pitch = 0;
+    let roll = 0;
+    if (!state.air && vehicle === "rover") {
+      const h = lvl.height;
+      pitch = Math.atan((h(state.x + fx, state.z + fz) - h(state.x - fx, state.z - fz)) / 2);
+      roll = Math.atan((h(state.x + fz, state.z - fx) - h(state.x - fz, state.z + fx)) / 2);
+    }
+    const k = 1 - Math.exp(-10 * dt);
+    g.rotation.x += (-pitch - g.rotation.x) * k;
+    g.rotation.z += (roll - g.rotation.z) * k;
     const moving = Math.min(1, Math.abs(state.speed) / 3);
-    if (vehicle === "car") {
-      car.body.rotation.z = -state.steer * state.speed * 0.008;
-      car.body.rotation.x = -input.y * 0.04;
-      car.body.position.y = Math.sin(t * 18) * 0.012 * moving;
-      for (const w of car.wheels) w.rotation.x += (state.speed * dt) / 0.36;
-      for (const p of car.frontPivots) p.rotation.y = -state.steer * 0.45;
+    if (wheeled) {
+      const v = vehicle === "car" ? car : rover;
+      v.body.rotation.z = -state.steer * state.speed * 0.008;
+      v.body.rotation.x = -input.y * 0.04;
+      v.body.position.y = Math.sin(t * 18) * 0.012 * moving;
+      for (const w of v.wheels) w.rotation.x += (state.speed * dt) / v.wheelR;
+      for (const p of v.frontPivots) p.rotation.y = -state.steer * 0.45;
     } else {
       state.walk += state.speed * dt * 2.4;
       const swing = Math.sin(state.walk) * 0.7 * moving;
@@ -702,42 +898,57 @@ export function createWorld(
       robot.torso.rotation.y = Math.sin(t * 1.3) * 0.08 * (1 - moving);
       robot.body.rotation.x = state.speed * 0.012;
     }
-    vehicleShadow?.position.set(state.x, 0.04, state.z);
-
-    // stations
-    let hit: StationId | null = null;
-    stations.forEach((s, i) => {
-      const inside = Math.hypot(state.x - s.x, state.z - s.z) < PAD_RADIUS;
-      if (inside) hit = s.id;
-      ringMats[i].opacity = inside ? 1 : 0.55 + Math.sin(t * 2.5 + i) * 0.25;
-    });
-    if (hit !== current) {
-      current = hit;
-      onStation(hit);
+    if (vehicleShadow) {
+      vehicleShadow.position.set(state.x, 0.04, state.z);
+      vehicleShadow.scale.setScalar(3 / (1 + state.y * 0.3));
     }
 
-    for (const [i, c] of clouds.entries()) {
-      c.position.x += dt * (0.4 + i * 0.05);
-      if (c.position.x > 55) c.position.x = -55;
+    // pickups
+    let got = false;
+    for (const p of lvl.pickups) {
+      if (p.taken || Math.hypot(p.x - state.x, p.z - state.z) > spec.radius + 0.7) continue;
+      if (Math.abs(state.y + 1 - p.y) > 2) continue;
+      p.taken = true;
+      p.mesh.visible = false;
+      got = true;
     }
-    foamMat.opacity = 0.45 + Math.sin(t * 0.8) * 0.15;
+    if (got) emitPickups();
 
-    // the shadow camera follows the player
-    sun.position.set(state.x - 12, 25, state.z + 10);
-    sun.target.position.set(state.x, 0, state.z);
+    // CV stations (island only)
+    if (lvl === earth.level) {
+      let hit: StationId | null = null;
+      stations.forEach((s, i) => {
+        const inside = Math.hypot(state.x - s.x, state.z - s.z) < PAD_RADIUS;
+        if (inside) hit = s.id;
+        earth.ringMats[i].opacity = inside ? 1 : 0.55 + Math.sin(t * 2.5 + i) * 0.25;
+      });
+      if (hit !== current) {
+        current = hit;
+        events.onStation(hit);
+      }
+    }
 
-    desired.set(state.x, 0, state.z).add(frameShift).add(camOffset);
+    const pad = Math.hypot(state.x - lvl.pad.x, state.z - lvl.pad.z) < 1.8 && !state.air;
+    if (pad !== onPad) {
+      onPad = pad;
+      events.onBoard(pad);
+    }
+
+    desired.set(state.x, state.y, state.z).add(frameShift).add(camOffset);
     camera.position.lerp(desired, 1 - Math.exp(-4 * dt));
-    camera.lookAt(camera.position.x - camOffset.x, 0, camera.position.z - camOffset.z);
+    look.copy(camera.position).sub(camOffset);
   };
 
   camera.position.set(state.x, 0, state.z).add(frameShift).add(camOffset);
+  camera.lookAt(look.copy(camera.position).sub(camOffset));
+  showVehicle();
+  emitPickups();
 
   const frame = (now: number) => {
     const dt = Math.min((now - last) / 1000, 1 / 30);
     last = now;
     step(dt, now / 1000);
-    renderer.render(scene, camera);
+    renderer.render(lvl.scene, camera);
     raf = requestAnimationFrame(frame);
   };
   raf = requestAnimationFrame(frame);
@@ -745,12 +956,32 @@ export function createWorld(
   return {
     input,
     setVehicle(v: Vehicle) {
-      if (v === vehicle) return;
+      earthVehicle = v;
+      if (levelId !== "earth" || v === vehicle) return;
       vehicle = v;
-      car.group.visible = v === "car";
-      robot.group.visible = v === "robot";
       state.speed = 0;
+      showVehicle();
       updateCamOffset();
+    },
+    jump() {
+      if (phase !== "play" || state.air) return;
+      state.air = true;
+      state.vy = lvl.jump;
+    },
+    /** Board the rocket on the current pad and fly to the other world. */
+    launch() {
+      if (phase !== "play" || !onPad) return;
+      phase = "launch";
+      phaseT = 0;
+      onPad = false;
+      events.onBoard(false);
+      if (current) {
+        current = null;
+        events.onStation(null);
+      }
+      input.x = input.y = 0;
+      state.speed = 0;
+      showVehicle();
     },
     /** Pause rendering when off-screen or the tab is hidden. */
     setActive(on: boolean) {
@@ -765,16 +996,20 @@ export function createWorld(
     dispose() {
       cancelAnimationFrame(raf);
       ro.disconnect();
-      scene.traverse((o) => {
-        if (o instanceof Mesh) {
-          o.geometry.dispose();
-          const mats: Material[] = Array.isArray(o.material) ? o.material : [o.material];
-          for (const m of mats) {
-            ((m as MeshBasicMaterial).map as Texture | null)?.dispose();
-            m.dispose();
+      for (const p of puffs) p.m.removeFromParent();
+      puffGeo.dispose();
+      for (const p of puffs) (p.m.material as Material).dispose();
+      for (const l of Object.values(levels))
+        l.scene.traverse((o) => {
+          if (o instanceof Mesh || o instanceof InstancedMesh) {
+            o.geometry.dispose();
+            const mats: Material[] = Array.isArray(o.material) ? o.material : [o.material];
+            for (const m of mats) {
+              ((m as MeshBasicMaterial).map as Texture | null)?.dispose();
+              m.dispose();
+            }
           }
-        }
-      });
+        });
       renderer.dispose();
     },
   };

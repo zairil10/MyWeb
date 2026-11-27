@@ -2,7 +2,6 @@ import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { activities, education, experience, profile, projects, skills, type Entry } from "./data/resume";
 
 const nav = ["About", "Experience", "Projects", "Skills", "Contact"];
-const focus = ["Software Engineering", "Computer Vision", "Robotics", "Quantum Computing"];
 const stats = [
   { value: `${projects.length}`, label: "Projects built" },
   { value: `${experience.length}`, label: "Dev roles" },
@@ -187,9 +186,15 @@ function Hero() {
   // The 3D scene is optional enhancement: loaded after first paint, skipped for
   // reduced-motion users and browsers without WebGL2. Text below is plain HTML.
   const [mode, setMode] = useState<{ touch: boolean } | null>(null);
+  // the intro card shrinks to a pill so it doesn't hide the game; phones start shrunk
+  const [small, setSmall] = useState(false);
   useEffect(() => {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches || !("WebGL2RenderingContext" in window)) return;
-    const start = () => setMode({ touch: matchMedia("(pointer: coarse)").matches });
+    const start = () => {
+      const touch = matchMedia("(pointer: coarse)").matches;
+      setMode({ touch });
+      if (touch || window.innerWidth < 640) setSmall(true);
+    };
     if ("requestIdleCallback" in window) {
       const id = requestIdleCallback(start, { timeout: 1500 });
       return () => cancelIdleCallback(id);
@@ -210,70 +215,86 @@ function Hero() {
         className="pointer-events-none absolute inset-x-0 top-0 z-10 h-24 bg-gradient-to-b from-ink/80 to-transparent"
       />
 
-      <div className="pointer-events-none relative z-10 mx-auto max-w-6xl px-4 pt-20 sm:px-6 sm:pt-24">
-        <div className="w-fit max-w-xl rounded-2xl border border-white/10 bg-ink/80 p-5 shadow-2xl backdrop-blur-md sm:p-7">
-          <span className="inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-3 py-1 text-xs text-emerald-300 sm:px-4 sm:py-1.5 sm:text-sm">
-            <span className="relative flex h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
-            </span>
-            Open to 2027 internships
-          </span>
-          <h1 className="mt-4 font-display text-3xl leading-[1.05] font-bold tracking-tight text-white sm:text-5xl">
-            Hi, I'm <span className="text-gradient">Cyril</span>.
-            <br />
-            <span className="text-xl text-zinc-200 sm:text-3xl">I build software that sees, moves &amp; computes.</span>
-          </h1>
-          <p className="mt-4 hidden leading-relaxed text-zinc-400 sm:block">
-            Computer Science student at Concordia University in {profile.location}, working across backends, computer
-            vision, ROS2 robotics and hybrid quantum algorithms.
-          </p>
-          <div className="mt-4 hidden flex-wrap gap-2 sm:flex">
-            {focus.map((f) => (
-              <span key={f} className="rounded-md border border-white/10 bg-ink/60 px-3 py-1 text-sm text-zinc-300">
-                {f}
+      <div className="pointer-events-none relative z-10 mx-auto max-w-6xl px-3 pt-[4.5rem] sm:px-6 sm:pt-20">
+        {small ? (
+          <button
+            onClick={() => setSmall(false)}
+            aria-expanded={false}
+            className="pointer-events-auto flex items-center gap-2 rounded-full border border-white/15 bg-ink/80 py-1.5 pr-3 pl-2 text-sm text-white shadow-lg backdrop-blur-md"
+          >
+            <img src="./me.jpg" alt="" width={24} height={24} className="h-6 w-6 rounded-full object-cover" />
+            <span className="font-display font-semibold">Cyril Costes</span>
+            <span className="h-2 w-2 rounded-full bg-emerald-400" aria-label="Open to 2027 internships" />
+            <span className="text-zinc-400">▾</span>
+          </button>
+        ) : (
+          <div className="pointer-events-auto relative w-fit max-w-sm rounded-2xl border border-white/10 bg-ink/80 p-4 shadow-2xl backdrop-blur-md sm:p-5">
+            {mode && (
+              <button
+                onClick={() => setSmall(true)}
+                aria-label="Minimize intro to see the game"
+                aria-expanded
+                className="absolute top-2.5 right-2.5 flex h-7 w-7 items-center justify-center rounded-full text-zinc-400 hover:bg-white/10 hover:text-white"
+              >
+                –
+              </button>
+            )}
+            <span className="inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2.5 py-0.5 text-xs text-emerald-300">
+              <span className="relative flex h-2 w-2">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
               </span>
-            ))}
+              Open to 2027 internships
+            </span>
+            <h1 className="mt-3 font-display text-2xl leading-tight font-bold tracking-tight text-white sm:text-3xl">
+              Hi, I'm <span className="text-gradient">Cyril</span>.
+              <br />
+              <span className="text-base text-zinc-200 sm:text-lg">I build software that sees, moves &amp; computes.</span>
+            </h1>
+            <p className="mt-2 text-sm leading-relaxed text-zinc-400">
+              CS student at Concordia University in {profile.location}: backends, computer vision, ROS2 robotics and
+              quantum algorithms.
+            </p>
+            <div className="mt-4 flex flex-wrap gap-2 text-sm">
+              <a
+                href="#projects"
+                className="group inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-violet-500 to-cyan-400 px-4 py-2 font-semibold text-white shadow-lg shadow-violet-500/30 transition hover:shadow-violet-500/50"
+              >
+                View my work
+                <span className="transition group-hover:translate-x-1">→</span>
+              </a>
+              <a
+                href={profile.github}
+                target="_blank"
+                rel="noreferrer"
+                className="rounded-full border border-white/15 bg-ink/50 px-4 py-2 font-semibold text-white transition hover:border-white/40 hover:bg-white/5"
+              >
+                GitHub
+              </a>
+              <a
+                href={profile.linkedin}
+                target="_blank"
+                rel="noreferrer"
+                className="rounded-full border border-white/15 bg-ink/50 px-4 py-2 font-semibold text-white transition hover:border-white/40 hover:bg-white/5"
+              >
+                LinkedIn
+              </a>
+            </div>
           </div>
-          <div className="pointer-events-auto mt-6 flex flex-wrap gap-3">
-            <a
-              href="#projects"
-              className="group inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-violet-500 to-cyan-400 px-5 py-2.5 font-semibold text-white shadow-lg shadow-violet-500/30 transition hover:shadow-violet-500/50 sm:px-7 sm:py-3"
-            >
-              View my work
-              <span className="transition group-hover:translate-x-1">→</span>
-            </a>
-            <a
-              href={profile.github}
-              target="_blank"
-              rel="noreferrer"
-              className="rounded-full border border-white/15 bg-ink/50 px-5 py-2.5 font-semibold text-white transition hover:border-white/40 hover:bg-white/5 sm:px-7 sm:py-3"
-            >
-              GitHub
-            </a>
-            <a
-              href={profile.linkedin}
-              target="_blank"
-              rel="noreferrer"
-              className="rounded-full border border-white/15 bg-ink/50 px-5 py-2.5 font-semibold text-white transition hover:border-white/40 hover:bg-white/5 sm:px-7 sm:py-3"
-            >
-              LinkedIn
-            </a>
-          </div>
-        </div>
+        )}
       </div>
 
-      <div className="pointer-events-none absolute inset-x-0 bottom-6 z-10 flex flex-col items-start gap-2 pr-36 pl-4 text-sm text-zinc-400 sm:items-center sm:px-4">
-        {mode && (
+      <div className="pointer-events-none absolute bottom-6 left-3 z-10 flex flex-col items-start gap-2 text-xs text-zinc-400 sm:inset-x-0 sm:items-center sm:text-sm">
+        {mode && !mode.touch && (
           <p className="rounded-full border border-white/10 bg-ink/70 px-4 py-2 backdrop-blur">
-            {mode.touch ? "Joystick to move · visit a sign" : "WASD / arrows to move · visit a sign to read my CV"}
+            WASD / arrows to move · Space to jump · visit signs and the 🚀 Space Center
           </p>
         )}
         <a
           href="#about"
           className="pointer-events-auto rounded-full bg-ink/70 px-4 py-1.5 backdrop-blur transition hover:text-white"
         >
-          Scroll for the full portfolio ↓
+          {mode?.touch ? "Portfolio ↓" : "Scroll for the full portfolio ↓"}
         </a>
       </div>
     </section>
@@ -316,7 +337,7 @@ export default function App() {
               </div>
               <div className="reveal space-y-6">
                 <img
-                  src={`${import.meta.env.BASE_URL}me.jpg`}
+                  src="./me.jpg"
                   alt="Portrait of Cyril Costes"
                   width={320}
                   height={400}
