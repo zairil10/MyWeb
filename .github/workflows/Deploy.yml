@@ -3,7 +3,6 @@ on:
   push:
     branches:
       - main
-      - master
 
 jobs:
   build-and-deploy:
@@ -12,42 +11,24 @@ jobs:
       contents: write
 
     steps:
-    - name: Checkout
-      uses: actions/checkout@v2
-      with:
-        persist-credentials: false
+      - name: Checkout
+        uses: actions/checkout@v4
 
-    # Install Python (needed for minification)
-    - name: Install Python
-      uses: actions/setup-python@v2
-      with:
-        python-version: '3.8'
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
 
-    # Install css_html_js_minify to avoid Franklin warnings
-    - name: Install css_html_js_minify
-      run: pip install css-html-js-minify
+      - name: Install dependencies
+        run: npm ci
 
-    # Optional: install other Python dependencies if needed
-    # - run: pip install matplotlib
+      - name: Build site
+        run: npm run build
 
-    # Install Julia
-    - name: Install Julia
-      uses: julia-actions/setup-julia@v1
-      with:
-        version: '1.12' # Pin to match your local Julia version
-
-    # Build the site with Franklin
-    - name: Build site
-      run: julia -e '
-            using Pkg; Pkg.activate("."); Pkg.instantiate();
-            using NodeJS; run(`$(npm_cmd()) install highlight.js`);
-            using Franklin;
-            optimize()'
-
-    # Deploy to GitHub Pages
-    - name: Deploy to GitHub Pages
-      uses: JamesIves/github-pages-deploy-action@releases/v3
-      with:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        BRANCH: gh-pages
-        FOLDER: __site
+      # Deploy to the gh-pages branch (same branch the Franklin site used)
+      - name: Deploy to GitHub Pages
+        uses: JamesIves/github-pages-deploy-action@v4
+        with:
+          branch: gh-pages
+          folder: dist
