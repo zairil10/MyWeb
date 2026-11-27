@@ -67,7 +67,7 @@ export default function App() {
       <main id="top" className="mx-auto max-w-4xl px-4">
         <section className="flex flex-col items-center gap-10 py-16 sm:flex-row sm:py-24">
           <img
-            src="/me.jpg"
+            src={`${import.meta.env.BASE_URL}me.jpg`}
             alt="Portrait of Cyril Costes"
             className="h-56 w-44 shrink-0 rounded-[2rem] object-cover shadow-lg ring-4 ring-white dark:ring-slate-800"
           />
